@@ -1,14 +1,16 @@
 import streamlit as st
 import numpy as np
 import pandas as pd
-import pickle
 import tensorflow as tf
 import sklearn.datasets
 import plotly.graph_objects as go
 
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+
 
 # =========================================================
-# PAGE CONFIGURATION
+# PAGE CONFIG
 # =========================================================
 
 st.set_page_config(
@@ -48,47 +50,99 @@ st.markdown("""
 
 
 # =========================================================
-# LOAD MODEL AND SCALER
+# LOAD AND TRAIN MODEL
 # =========================================================
 
 @st.cache_resource
-def load_model():
+def train_model():
 
-    model = tf.keras.models.load_model(
-        "breast_cancer_model.keras",
-        compile=False
+    # Load dataset
+    breast_cancer_dataset = sklearn.datasets.load_breast_cancer()
+
+    X = pd.DataFrame(
+        breast_cancer_dataset.data,
+        columns=breast_cancer_dataset.feature_names
     )
 
-    with open("scaler.pkl", "rb") as f:
-        scaler = pickle.load(f)
-
-    return model, scaler
+    Y = breast_cancer_dataset.target
 
 
-try:
-
-    model, scaler = load_model()
-    model_loaded = True
-
-except Exception as e:
-
-    st.error("⚠️ Error loading model")
-
-    st.code(str(e))
-
-    st.info(
-        "Make sure breast_cancer_model.keras and scaler.pkl "
-        "are present in the same directory."
+    # Train-test split
+    X_train, X_test, Y_train, Y_test = train_test_split(
+        X,
+        Y,
+        test_size=0.2,
+        random_state=2
     )
 
-    model_loaded = False
+
+    # Standardization
+    scaler = StandardScaler()
+
+    X_train_std = scaler.fit_transform(X_train)
+    X_test_std = scaler.transform(X_test)
+
+
+    # TensorFlow seed
+    tf.random.set_seed(3)
+
+
+    # Neural Network
+    model = tf.keras.Sequential([
+        tf.keras.Input(shape=(30,)),
+        tf.keras.layers.Dense(
+            20,
+            activation="relu"
+        ),
+        tf.keras.layers.Dense(
+            2,
+            activation="softmax"
+        )
+    ])
+
+
+    # Compile
+    model.compile(
+        optimizer="adam",
+        loss="sparse_categorical_crossentropy",
+        metrics=["accuracy"]
+    )
+
+
+    # Train
+    model.fit(
+        X_train_std,
+        Y_train,
+        validation_split=0.1,
+        epochs=10,
+        verbose=0
+    )
+
+
+    # Test accuracy
+    loss, accuracy = model.evaluate(
+        X_test_std,
+        Y_test,
+        verbose=0
+    )
+
+
+    return (
+        model,
+        scaler,
+        breast_cancer_dataset,
+        accuracy
+    )
 
 
 # =========================================================
-# LOAD FEATURE NAMES
+# START MODEL
 # =========================================================
 
-breast_cancer_dataset = sklearn.datasets.load_breast_cancer()
+with st.spinner("🧠 Preparing the prediction model..."):
+
+    model, scaler, breast_cancer_dataset, test_accuracy = train_model()
+
 
 feature_names = breast_cancer_dataset.feature_names
 
@@ -119,12 +173,13 @@ This application uses a **Neural Network** to predict whether a breast tumor is:
 - ✅ **Benign** — Non-cancerous
 - ⚠️ **Malignant** — Cancerous
 
-### Model
+### Dataset
 
-- **Type:** Neural Network
-- **Features:** 30
-- **Dataset:** Wisconsin Breast Cancer Dataset
-- **Scaler:** StandardScaler
+**Wisconsin Breast Cancer Dataset**
+
+### Features
+
+30 cell nuclei measurements.
 
 ---
 
@@ -139,9 +194,7 @@ This application uses a **Neural Network** to predict whether a breast tumor is:
 
 ### ⚠️ Disclaimer
 
-This application is created for **educational purposes only**.
-
-It should not be used as a substitute for professional medical diagnosis.
+This application is created for educational purposes only and should not be used as a substitute for professional medical diagnosis.
 """)
 
 
@@ -153,6 +206,15 @@ st.title("🩺 Breast Cancer Detection Predictor")
 
 st.markdown(
     "### Enter the cell nuclei measurements below"
+)
+
+
+# =========================================================
+# MODEL ACCURACY
+# =========================================================
+
+st.success(
+    f"Model Test Accuracy: {test_accuracy * 100:.2f}%"
 )
 
 
@@ -184,7 +246,7 @@ with tab1:
 
 
     # -----------------------------------------------------
-    # MEAN FEATURES
+    # MEAN VALUES
     # -----------------------------------------------------
 
     with col1:
@@ -193,16 +255,15 @@ with tab1:
 
         for i in range(10):
 
-            val = st.number_input(
+            value = st.number_input(
                 feature_names_clean[i],
                 min_value=0.0,
                 value=0.0,
                 format="%.6f",
-                key=f"feature_{i}",
-                help=feature_names_clean[i]
+                key=f"feature_{i}"
             )
 
-            feature_values.append(val)
+            feature_values.append(value)
 
 
     # -----------------------------------------------------
@@ -215,20 +276,19 @@ with tab1:
 
         for i in range(10, 20):
 
-            val = st.number_input(
+            value = st.number_input(
                 feature_names_clean[i],
                 min_value=0.0,
                 value=0.0,
                 format="%.6f",
-                key=f"feature_{i}",
-                help=feature_names_clean[i]
+                key=f"feature_{i}"
             )
 
-            feature_values.append(val)
+            feature_values.append(value)
 
 
     # -----------------------------------------------------
-    # WORST FEATURES
+    # WORST VALUES
     # -----------------------------------------------------
 
     with col3:
@@ -237,16 +297,15 @@ with tab1:
 
         for i in range(20, 30):
 
-            val = st.number_input(
+            value = st.number_input(
                 feature_names_clean[i],
                 min_value=0.0,
                 value=0.0,
                 format="%.6f",
-                key=f"feature_{i}",
-                help=feature_names_clean[i]
+                key=f"feature_{i}"
             )
 
-            feature_values.append(val)
+            feature_values.append(value)
 
 
 # =========================================================
@@ -259,10 +318,12 @@ with tab2:
 
     if any(v != 0.0 for v in feature_values):
 
-        # Create three separate groups
         mean_values = feature_values[:10]
+
         error_values = feature_values[10:20]
+
         worst_values = feature_values[20:30]
+
 
         fig = go.Figure()
 
@@ -303,7 +364,6 @@ with tab2:
                     visible=True
                 )
             ),
-            showlegend=True,
             height=600
         )
 
@@ -341,7 +401,8 @@ with tab3:
 - **Framework:** TensorFlow / Keras
 - **Dataset:** Wisconsin Breast Cancer Dataset
 - **Input Features:** 30
-- **Scaler:** StandardScaler
+- **Preprocessing:** StandardScaler
+- **Epochs:** 10
 """)
 
 
@@ -354,10 +415,9 @@ with tab3:
 - **Hidden Layer:** 20 neurons
 - **Activation:** ReLU
 - **Output Layer:** 2 neurons
-- **Output Activation:** Softmax
+- **Activation:** Softmax
 - **Optimizer:** Adam
 - **Loss:** Sparse Categorical Crossentropy
-- **Epochs:** 10
 """)
 
 
@@ -367,7 +427,11 @@ with tab3:
 
 st.divider()
 
-col1, col2, col3 = st.columns([1, 2, 1])
+
+col1, col2, col3 = st.columns(
+    [1, 2, 1]
+)
+
 
 with col2:
 
@@ -383,13 +447,7 @@ with col2:
 
 if predict_button:
 
-    if not model_loaded:
-
-        st.error(
-            "❌ Model could not be loaded."
-        )
-
-    elif any(v == 0.0 for v in feature_values):
+    if any(v == 0.0 for v in feature_values):
 
         st.warning(
             "⚠️ Please enter values for all 30 features."
@@ -401,33 +459,27 @@ if predict_button:
             "🧠 Analyzing... Please wait"
         ):
 
-            # Convert input to numpy array
-            features_array = np.array(
-                feature_values
-            ).reshape(1, -1)
-
-
-            # Convert to DataFrame
-            features_df = pd.DataFrame(
-                features_array,
+            # Convert input to DataFrame
+            input_df = pd.DataFrame(
+                [feature_values],
                 columns=feature_names
             )
 
 
             # Standardize
-            features_std = scaler.transform(
-                features_df
+            input_std = scaler.transform(
+                input_df
             )
 
 
-            # Prediction
+            # Predict
             prediction = model.predict(
-                features_std,
+                input_std,
                 verbose=0
             )
 
 
-            # Get class
+            # Class
             predicted_class = np.argmax(
                 prediction,
                 axis=1
@@ -451,7 +503,7 @@ if predict_button:
 
 
         # =================================================
-        # RESULTS
+        # RESULT
         # =================================================
 
         st.divider()
@@ -471,22 +523,30 @@ if predict_button:
             if predicted_class == 1:
 
                 st.success(
-                    f"✅ BENIGN\n\n"
-                    f"Non-cancerous tumor\n\n"
-                    f"Confidence: {confidence:.2f}%"
+                    f"""
+                    ✅ BENIGN
+
+                    Non-cancerous tumor
+
+                    Confidence: {confidence:.2f}%
+                    """
                 )
 
             else:
 
                 st.error(
-                    f"⚠️ MALIGNANT\n\n"
-                    f"Cancerous tumor\n\n"
-                    f"Confidence: {confidence:.2f}%"
+                    f"""
+                    ⚠️ MALIGNANT
+
+                    Cancerous tumor
+
+                    Confidence: {confidence:.2f}%
+                    """
                 )
 
 
         # =================================================
-        # PROBABILITY DISTRIBUTION
+        # PROBABILITIES
         # =================================================
 
         st.subheader(
@@ -521,57 +581,9 @@ if predict_button:
             )
 
 
-        # =================================================
-        # PREDICTION HISTORY
-        # =================================================
-
-        if "history" not in st.session_state:
-
-            st.session_state.history = []
-
-
-        st.session_state.history.append(
-            {
-                "Benign Probability":
-                    f"{benign_probability * 100:.2f}%",
-
-                "Malignant Probability":
-                    f"{malignant_probability * 100:.2f}%",
-
-                "Prediction":
-                    "Benign"
-                    if predicted_class == 1
-                    else "Malignant"
-            }
-        )
-
-
         st.info(
             "💡 This prediction is generated by a neural "
             "network trained on the Wisconsin Breast Cancer "
-            "Dataset. This result is for educational purposes "
-            "and should not be considered a medical diagnosis."
-        )
-
-
-# =========================================================
-# HISTORY
-# =========================================================
-
-if (
-    "history" in st.session_state
-    and len(st.session_state.history) > 0
-):
-
-    with st.expander(
-        "📜 Prediction History"
-    ):
-
-        history_df = pd.DataFrame(
-            st.session_state.history
-        )
-
-        st.dataframe(
-            history_df,
-            use_container_width=True
+            "Dataset. It is intended for educational purposes "
+            "and is not a medical diagnosis."
         )
